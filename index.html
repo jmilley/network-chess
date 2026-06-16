@@ -1,0 +1,809 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Chess — Online 2 Player</title>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<style>
+  :root {
+    --light: #f0d9b5;
+    --dark: #b58863;
+    --sel: #6fa8dc;
+    --move: rgba(20, 85, 30, 0.5);
+    --check: #e06666;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    font-family: system-ui, -apple-system, sans-serif;
+    background: #302e2b;
+    color: #eee;
+    padding: 20px;
+  }
+  h1 { margin: 0; font-weight: 600; letter-spacing: 1px; }
+  #info {
+    font-size: 0.95rem;
+    opacity: 0.8;
+    min-height: 1.2em;
+    text-align: center;
+  }
+  #status {
+    font-size: 1.2rem;
+    min-height: 1.5em;
+    text-align: center;
+    font-weight: 500;
+  }
+  #board {
+    display: grid;
+    grid-template-columns: repeat(8, 1fr);
+    grid-template-rows: repeat(8, 1fr);
+    width: min(90vw, 80vh, 640px);
+    height: min(90vw, 80vh, 640px);
+    border: 4px solid #1a1816;
+    box-shadow: 0 10px 40px rgba(0,0,0,0.5);
+  }
+  .sq {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: min(11vw, 10vh, 72px);
+    line-height: 1;
+    cursor: pointer;
+    position: relative;
+    user-select: none;
+  }
+  .sq.light { background: var(--light); }
+  .sq.dark { background: var(--dark); }
+  .sq.sel { background: var(--sel) !important; }
+  .sq.check { background: var(--check) !important; }
+  .sq .piece { z-index: 2; pointer-events: none; }
+  /* Use the solid glyph set for BOTH colors and distinguish them by fill +
+     outline, so white pieces don't vanish into the light squares. */
+  .piece.white {
+    color: #fff;
+    text-shadow:
+      -1.5px -1.5px 0 #222, 1.5px -1.5px 0 #222,
+      -1.5px 1.5px 0 #222, 1.5px 1.5px 0 #222,
+      0 0 3px rgba(0,0,0,0.4);
+  }
+  .piece.black {
+    color: #1a1a1a;
+    text-shadow:
+      -1.5px -1.5px 0 #eee, 1.5px -1.5px 0 #eee,
+      -1.5px 1.5px 0 #eee, 1.5px 1.5px 0 #eee,
+      0 0 3px rgba(255,255,255,0.3);
+  }
+  .sq.move::after {
+    content: "";
+    position: absolute;
+    width: 32%;
+    height: 32%;
+    border-radius: 50%;
+    background: var(--move);
+    z-index: 1;
+  }
+  .sq.move.capture::after {
+    width: 90%;
+    height: 90%;
+    border-radius: 50%;
+    background: transparent;
+    border: 6px solid var(--move);
+  }
+  .coord {
+    position: absolute;
+    font-size: 11px;
+    font-weight: 700;
+    opacity: 0.55;
+    pointer-events: none;
+  }
+  .coord.file { bottom: 2px; right: 4px; }
+  .coord.rank { top: 2px; left: 4px; }
+  #controls { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
+  button {
+    background: #4a4845;
+    color: #eee;
+    border: none;
+    padding: 10px 18px;
+    border-radius: 6px;
+    font-size: 1rem;
+    cursor: pointer;
+  }
+  button:hover { background: #5d5b57; }
+  button:disabled { opacity: 0.4; cursor: default; }
+  #captured { display: flex; gap: 24px; font-size: 1.5rem; min-height: 1.5rem; }
+  .cap-row { display: flex; gap: 2px; flex-wrap: wrap; max-width: 320px; }
+
+  /* ----- Lobby overlay ----- */
+  #lobby {
+    position: fixed;
+    inset: 0;
+    background: rgba(20,18,16,0.92);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 100;
+    padding: 20px;
+  }
+  #lobbyCard {
+    background: #3a3835;
+    border: 1px solid #555;
+    border-radius: 12px;
+    padding: 28px;
+    max-width: 460px;
+    width: 100%;
+    text-align: center;
+    box-shadow: 0 20px 60px rgba(0,0,0,0.6);
+  }
+  #lobbyCard h2 { margin-top: 0; }
+  #lobbyCard p { line-height: 1.5; }
+  #lobbyCard .hint { font-size: 0.85rem; opacity: 0.7; }
+  #lobbyCard button { width: 100%; margin: 6px 0; }
+  #lobbyCard input {
+    width: 100%;
+    padding: 10px;
+    border-radius: 6px;
+    border: 1px solid #666;
+    background: #1f1d1b;
+    color: #eee;
+    font-size: 0.9rem;
+    margin: 6px 0;
+  }
+  .spinner {
+    display: inline-block;
+    width: 18px; height: 18px;
+    border: 3px solid #777;
+    border-top-color: #eee;
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
+    vertical-align: middle;
+    margin-right: 8px;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+  <h1>♟ Chess</h1>
+  <div id="info"></div>
+  <div id="status">White to move</div>
+  <div id="captured">
+    <div class="cap-row" id="capWhite" title="Black pieces captured by White"></div>
+    <div class="cap-row" id="capBlack" title="White pieces captured by Black"></div>
+  </div>
+  <div id="board"></div>
+  <div id="controls">
+    <button id="undo">Undo</button>
+    <button id="resign" style="display:none">Resign</button>
+    <button id="reset">New Game</button>
+    <button id="flip">Flip Board</button>
+  </div>
+
+  <div id="lobby"><div id="lobbyCard"></div></div>
+
+<script>
+"use strict";
+
+/* =========================================================================
+   CHESS ENGINE
+   ========================================================================= */
+
+// A piece is { type: 'p'|'n'|'b'|'r'|'q'|'k', color: 'w'|'b' }.
+// board[row][col], row 0 = rank 8 (black back rank), row 7 = rank 1.
+
+// Solid glyphs for both colors; CSS fill/outline distinguishes white vs black.
+const GLYPHS = {
+  w: { k:'♚', q:'♛', r:'♜', b:'♝', n:'♞', p:'♟' },
+  b: { k:'♚', q:'♛', r:'♜', b:'♝', n:'♞', p:'♟' },
+};
+
+function initialBoard() {
+  const back = ['r','n','b','q','k','b','n','r'];
+  const board = Array.from({length:8}, () => Array(8).fill(null));
+  for (let c = 0; c < 8; c++) {
+    board[0][c] = { type: back[c], color: 'b' };
+    board[1][c] = { type: 'p', color: 'b' };
+    board[6][c] = { type: 'p', color: 'w' };
+    board[7][c] = { type: back[c], color: 'w' };
+  }
+  return board;
+}
+
+function freshState() {
+  return {
+    board: initialBoard(),
+    turn: 'w',
+    castle: { wK:true, wQ:true, bK:true, bQ:true },
+    enPassant: null,
+    capturedByWhite: [],
+    capturedByBlack: [],
+    halfmove: 0,
+  };
+}
+
+function cloneState(s) {
+  return {
+    board: s.board.map(row => row.map(p => p ? {type:p.type, color:p.color} : null)),
+    turn: s.turn,
+    castle: {...s.castle},
+    enPassant: s.enPassant ? {...s.enPassant} : null,
+    capturedByWhite: [...s.capturedByWhite],
+    capturedByBlack: [...s.capturedByBlack],
+    halfmove: s.halfmove,
+  };
+}
+
+const inBounds = (r,c) => r >= 0 && r < 8 && c >= 0 && c < 8;
+const opp = col => col === 'w' ? 'b' : 'w';
+
+function pseudoMoves(s, r, c) {
+  const p = s.board[r][c];
+  if (!p) return [];
+  const moves = [];
+  const color = p.color;
+  const dir = color === 'w' ? -1 : 1;
+
+  const add = (tr, tc, special=null) => {
+    const target = s.board[tr][tc];
+    moves.push({ from:{r,c}, to:{r:tr,c:tc}, piece:p, capture: target ? {r:tr,c:tc} : null, special });
+  };
+
+  if (p.type === 'p') {
+    const oneR = r + dir;
+    if (inBounds(oneR, c) && !s.board[oneR][c]) {
+      if (oneR === 0 || oneR === 7) add(oneR, c, 'promote'); else add(oneR, c);
+      const startRow = color === 'w' ? 6 : 1;
+      const twoR = r + 2*dir;
+      if (r === startRow && !s.board[twoR][c]) add(twoR, c);
+    }
+    for (const dc of [-1, 1]) {
+      const tr = r + dir, tc = c + dc;
+      if (!inBounds(tr, tc)) continue;
+      const target = s.board[tr][tc];
+      if (target && target.color !== color) {
+        if (tr === 0 || tr === 7) add(tr, tc, 'promote'); else add(tr, tc);
+      }
+      if (s.enPassant && s.enPassant.r === tr && s.enPassant.c === tc) {
+        moves.push({ from:{r,c}, to:{r:tr,c:tc}, piece:p, capture:{r:r, c:tc}, special:'enpassant' });
+      }
+    }
+  } else if (p.type === 'n') {
+    for (const [dr,dc] of [[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]]) {
+      const tr=r+dr, tc=c+dc;
+      if (!inBounds(tr,tc)) continue;
+      const t = s.board[tr][tc];
+      if (!t || t.color !== color) add(tr,tc);
+    }
+  } else if (p.type === 'k') {
+    for (let dr=-1; dr<=1; dr++) for (let dc=-1; dc<=1; dc++) {
+      if (!dr && !dc) continue;
+      const tr=r+dr, tc=c+dc;
+      if (!inBounds(tr,tc)) continue;
+      const t = s.board[tr][tc];
+      if (!t || t.color !== color) add(tr,tc);
+    }
+    const homeRow = color === 'w' ? 7 : 0;
+    if (r === homeRow && c === 4) {
+      const kSide = color === 'w' ? s.castle.wK : s.castle.bK;
+      const qSide = color === 'w' ? s.castle.wQ : s.castle.bQ;
+      if (kSide && !s.board[homeRow][5] && !s.board[homeRow][6]
+          && s.board[homeRow][7] && s.board[homeRow][7].type==='r') {
+        moves.push({from:{r,c}, to:{r:homeRow,c:6}, piece:p, capture:null, special:'castleK'});
+      }
+      if (qSide && !s.board[homeRow][3] && !s.board[homeRow][2] && !s.board[homeRow][1]
+          && s.board[homeRow][0] && s.board[homeRow][0].type==='r') {
+        moves.push({from:{r,c}, to:{r:homeRow,c:2}, piece:p, capture:null, special:'castleQ'});
+      }
+    }
+  } else {
+    const dirs = [];
+    if (p.type === 'b' || p.type === 'q') dirs.push([-1,-1],[-1,1],[1,-1],[1,1]);
+    if (p.type === 'r' || p.type === 'q') dirs.push([-1,0],[1,0],[0,-1],[0,1]);
+    for (const [dr,dc] of dirs) {
+      let tr=r+dr, tc=c+dc;
+      while (inBounds(tr,tc)) {
+        const t = s.board[tr][tc];
+        if (!t) { add(tr,tc); }
+        else { if (t.color !== color) add(tr,tc); break; }
+        tr+=dr; tc+=dc;
+      }
+    }
+  }
+  return moves;
+}
+
+function isAttacked(s, r, c, byColor) {
+  const dir = byColor === 'w' ? -1 : 1;
+  for (const dc of [-1,1]) {
+    const pr = r - dir, pc = c + dc;
+    if (inBounds(pr,pc)) {
+      const t = s.board[pr][pc];
+      if (t && t.color === byColor && t.type === 'p') return true;
+    }
+  }
+  for (const [dr,dc] of [[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]]) {
+    const tr=r+dr, tc=c+dc;
+    if (inBounds(tr,tc)) { const t=s.board[tr][tc]; if (t && t.color===byColor && t.type==='n') return true; }
+  }
+  for (let dr=-1; dr<=1; dr++) for (let dc=-1; dc<=1; dc++) {
+    if (!dr && !dc) continue;
+    const tr=r+dr, tc=c+dc;
+    if (inBounds(tr,tc)) { const t=s.board[tr][tc]; if (t && t.color===byColor && t.type==='k') return true; }
+  }
+  for (const [dr,dc] of [[-1,-1],[-1,1],[1,-1],[1,1]]) {
+    let tr=r+dr, tc=c+dc;
+    while (inBounds(tr,tc)) {
+      const t=s.board[tr][tc];
+      if (t) { if (t.color===byColor && (t.type==='b'||t.type==='q')) return true; break; }
+      tr+=dr; tc+=dc;
+    }
+  }
+  for (const [dr,dc] of [[-1,0],[1,0],[0,-1],[0,1]]) {
+    let tr=r+dr, tc=c+dc;
+    while (inBounds(tr,tc)) {
+      const t=s.board[tr][tc];
+      if (t) { if (t.color===byColor && (t.type==='r'||t.type==='q')) return true; break; }
+      tr+=dr; tc+=dc;
+    }
+  }
+  return false;
+}
+
+function findKing(s, color) {
+  for (let r=0;r<8;r++) for (let c=0;c<8;c++) {
+    const p=s.board[r][c];
+    if (p && p.type==='k' && p.color===color) return {r,c};
+  }
+  return null;
+}
+
+function inCheck(s, color) {
+  const k = findKing(s, color);
+  return k ? isAttacked(s, k.r, k.c, opp(color)) : false;
+}
+
+function applyMove(s, move, promoteTo='q') {
+  const {from, to, special} = move;
+  const piece = s.board[from.r][from.c];
+  const color = piece.color;
+
+  let capturedPiece = null;
+  if (special === 'enpassant') {
+    capturedPiece = s.board[move.capture.r][move.capture.c];
+    s.board[move.capture.r][move.capture.c] = null;
+  } else if (s.board[to.r][to.c]) {
+    capturedPiece = s.board[to.r][to.c];
+  }
+  if (capturedPiece) {
+    if (color === 'w') s.capturedByWhite.push(capturedPiece);
+    else s.capturedByBlack.push(capturedPiece);
+  }
+
+  s.board[to.r][to.c] = piece;
+  s.board[from.r][from.c] = null;
+
+  if (special === 'promote') s.board[to.r][to.c] = { type: promoteTo, color };
+
+  if (special === 'castleK') {
+    const row = from.r; s.board[row][5] = s.board[row][7]; s.board[row][7] = null;
+  } else if (special === 'castleQ') {
+    const row = from.r; s.board[row][3] = s.board[row][0]; s.board[row][0] = null;
+  }
+
+  if (piece.type === 'k') {
+    if (color==='w') { s.castle.wK=false; s.castle.wQ=false; }
+    else { s.castle.bK=false; s.castle.bQ=false; }
+  }
+  const touchRook = (r,c) => {
+    if (r===7 && c===0) s.castle.wQ=false;
+    if (r===7 && c===7) s.castle.wK=false;
+    if (r===0 && c===0) s.castle.bQ=false;
+    if (r===0 && c===7) s.castle.bK=false;
+  };
+  touchRook(from.r, from.c);
+  touchRook(to.r, to.c);
+
+  s.enPassant = null;
+  if (piece.type === 'p' && Math.abs(to.r - from.r) === 2) {
+    s.enPassant = { r: (to.r + from.r)/2, c: from.c };
+  }
+
+  if (piece.type === 'p' || capturedPiece) s.halfmove = 0; else s.halfmove++;
+  s.turn = opp(color);
+  return s;
+}
+
+function legalMoves(s, r, c) {
+  const piece = s.board[r][c];
+  if (!piece || piece.color !== s.turn) return [];
+  const out = [];
+  for (const m of pseudoMoves(s, r, c)) {
+    if (m.special === 'castleK' || m.special === 'castleQ') {
+      if (inCheck(s, piece.color)) continue;
+      const through = m.special === 'castleK' ? [5,6] : [3,2];
+      let bad = false;
+      for (const cc of through) if (isAttacked(s, r, cc, opp(piece.color))) { bad = true; break; }
+      if (bad) continue;
+    }
+    const test = cloneState(s);
+    applyMove(test, m);
+    if (!inCheck(test, piece.color)) out.push(m);
+  }
+  return out;
+}
+
+function allLegalMoves(s, color) {
+  const all = [];
+  for (let r=0;r<8;r++) for (let c=0;c<8;c++) {
+    const p = s.board[r][c];
+    if (p && p.color === color) all.push(...legalMoves(s, r, c));
+  }
+  return all;
+}
+
+/* =========================================================================
+   GAME STATE + UI
+   ========================================================================= */
+
+let state;
+let history = [];
+let selected = null;
+let legalForSelected = [];
+let flipped = false;
+let gameOver = false;
+let customStatus = null;   // terminal message that overrides normal status (resign, disconnect)
+
+// Networking
+let mode = 'local';        // 'local' | 'host' | 'guest'
+let myColor = null;        // 'w' | 'b' in network mode
+let peer = null;
+let conn = null;
+let connected = false;
+
+const boardEl = document.getElementById('board');
+const statusEl = document.getElementById('status');
+const infoEl = document.getElementById('info');
+const capWhiteEl = document.getElementById('capWhite');
+const capBlackEl = document.getElementById('capBlack');
+
+function resetSel() { selected = null; legalForSelected = []; }
+function setInfo(m) { infoEl.textContent = m; }
+
+function render() {
+  boardEl.innerHTML = '';
+  const rows = flipped ? [...Array(8).keys()].reverse() : [...Array(8).keys()];
+  const cols = flipped ? [...Array(8).keys()].reverse() : [...Array(8).keys()];
+
+  const checkColor = inCheck(state, state.turn) ? state.turn : null;
+  const checkSq = checkColor ? findKing(state, checkColor) : null;
+
+  for (const r of rows) {
+    for (const c of cols) {
+      const sq = document.createElement('div');
+      sq.className = 'sq ' + ((r + c) % 2 === 0 ? 'light' : 'dark');
+      const p = state.board[r][c];
+      if (p) {
+        const span = document.createElement('span');
+        span.className = 'piece ' + (p.color === 'w' ? 'white' : 'black');
+        span.textContent = GLYPHS[p.color][p.type];
+        sq.appendChild(span);
+      }
+      if (selected && selected.r === r && selected.c === c) sq.classList.add('sel');
+      if (checkSq && checkSq.r === r && checkSq.c === c) sq.classList.add('check');
+
+      const mv = legalForSelected.find(m => m.to.r === r && m.to.c === c);
+      if (mv) { sq.classList.add('move'); if (mv.capture) sq.classList.add('capture'); }
+
+      if (c === (flipped ? 7 : 0)) {
+        const rk = document.createElement('span');
+        rk.className = 'coord rank'; rk.textContent = 8 - r; sq.appendChild(rk);
+      }
+      if (r === (flipped ? 0 : 7)) {
+        const fl = document.createElement('span');
+        fl.className = 'coord file'; fl.textContent = String.fromCharCode(97 + c); sq.appendChild(fl);
+      }
+      sq.addEventListener('click', () => onSquareClick(r, c));
+      boardEl.appendChild(sq);
+    }
+  }
+  renderCaptured();
+  renderStatus();
+}
+
+function capGlyph(p) {
+  const cls = p.color === 'w' ? 'white' : 'black';
+  return `<span class="piece ${cls}">${GLYPHS[p.color][p.type]}</span>`;
+}
+function renderCaptured() {
+  capWhiteEl.innerHTML = state.capturedByWhite.map(capGlyph).join('');
+  capBlackEl.innerHTML = state.capturedByBlack.map(capGlyph).join('');
+}
+
+function renderStatus() {
+  if (customStatus) { statusEl.textContent = customStatus; gameOver = true; return; }
+  const turnName = state.turn === 'w' ? 'White' : 'Black';
+  const moves = allLegalMoves(state, state.turn);
+  if (moves.length === 0) {
+    gameOver = true;
+    if (inCheck(state, state.turn)) {
+      const winner = state.turn === 'w' ? 'Black' : 'White';
+      statusEl.textContent = `Checkmate — ${winner} wins! 🏆`;
+    } else {
+      statusEl.textContent = 'Stalemate — draw.';
+    }
+    return;
+  }
+  if (state.halfmove >= 100) { gameOver = true; statusEl.textContent = '50-move rule — draw.'; return; }
+  gameOver = false;
+  const check = inCheck(state, state.turn) ? '  ⚠ Check!' : '';
+  let suffix = '';
+  if (mode !== 'local' && myColor) suffix = (state.turn === myColor) ? '  (your move)' : '  (waiting…)';
+  statusEl.textContent = `${turnName} to move${check}${suffix}`;
+}
+
+/* ----- Interaction ----- */
+function onSquareClick(r, c) {
+  if (gameOver) return;
+  if (mode !== 'local') {
+    if (!connected || !myColor) return;       // not ready
+    if (state.turn !== myColor) return;        // not your turn
+  }
+  const p = state.board[r][c];
+
+  if (selected) {
+    const mv = legalForSelected.find(m => m.to.r === r && m.to.c === c);
+    if (mv) { makeMove(mv); return; }
+  }
+  if (p && p.color === state.turn) {
+    selected = {r, c};
+    legalForSelected = legalMoves(state, r, c);
+  } else {
+    resetSel();
+  }
+  render();
+}
+
+function makeMove(mv) {
+  let promoteTo = 'q';
+  if (mv.special === 'promote') promoteTo = askPromotion();
+  history.push(cloneState(state));
+  applyMove(state, mv, promoteTo);
+  if (mode !== 'local') sendMsg({ t:'move', from:mv.from, to:mv.to, promoteTo });
+  resetSel();
+  render();
+}
+
+function askPromotion() {
+  let choice = (prompt('Promote to: Q, R, B, or N?', 'Q') || 'Q').trim().toLowerCase()[0];
+  if (!['q','r','b','n'].includes(choice)) choice = 'q';
+  return choice;
+}
+
+// Apply a move received from the opponent (no re-send).
+function applyRemoteMove(d) {
+  const moves = legalMoves(state, d.from.r, d.from.c);
+  const mv = moves.find(m => m.to.r === d.to.r && m.to.c === d.to.c);
+  if (!mv) { console.warn('Received illegal/unsyncable move', d); return; }
+  history.push(cloneState(state));
+  applyMove(state, mv, d.promoteTo || 'q');
+  resetSel();
+  render();
+}
+
+/* ----- Controls ----- */
+const undoBtn = document.getElementById('undo');
+const resignBtn = document.getElementById('resign');
+const resetBtn = document.getElementById('reset');
+const flipBtn = document.getElementById('flip');
+
+undoBtn.addEventListener('click', () => {
+  if (mode === 'local') {
+    if (!history.length) return;
+    state = history.pop(); resetSel(); gameOver = false; customStatus = null; render();
+  } else {
+    if (!connected || !history.length) return;
+    sendMsg({ t:'undo-req' });
+    setInfo('Takeback requested — waiting for opponent…');
+  }
+});
+
+resignBtn.addEventListener('click', () => {
+  if (mode === 'local' || !connected || gameOver) return;
+  if (!confirm('Resign the game?')) return;
+  sendMsg({ t:'resign' });
+  customStatus = 'You resigned — opponent wins.';
+  render();
+});
+
+resetBtn.addEventListener('click', () => {
+  if (mode === 'local') {
+    if (history.length && !gameOver && !confirm('Start a new game?')) return;
+    newGame();
+  } else {
+    if (!connected) { newGame(); return; }
+    sendMsg({ t:'rematch-req' });
+    setInfo('Rematch offered — waiting for opponent…');
+  }
+});
+
+flipBtn.addEventListener('click', () => { flipped = !flipped; render(); });
+
+function newGame() {
+  state = freshState();
+  history = [];
+  resetSel();
+  gameOver = false;
+  customStatus = null;
+  flipped = (mode !== 'local' && myColor === 'b');
+  render();
+  updateBanner();
+}
+
+function networkUndo() {
+  if (!history.length) return;
+  state = history.pop(); resetSel(); gameOver = false; customStatus = null; render();
+}
+
+function doRematch() {
+  myColor = opp(myColor);
+  newGame();
+  setInfo(`Rematch! You are now ${myColor === 'w' ? 'White' : 'Black'}.`);
+}
+
+/* =========================================================================
+   NETWORKING (PeerJS / WebRTC)
+   ========================================================================= */
+
+const lobby = document.getElementById('lobby');
+const lobbyCard = document.getElementById('lobbyCard');
+function showLobby(html) { lobbyCard.innerHTML = html; lobby.style.display = 'flex'; }
+function hideLobby() { lobby.style.display = 'none'; }
+
+function sendMsg(obj) { if (conn && conn.open) conn.send(obj); }
+
+function updateBanner() {
+  if (mode === 'local') { setInfo('Local game (pass & play)'); return; }
+  const you = myColor === 'w' ? 'White' : myColor === 'b' ? 'Black' : '…';
+  setInfo(connected ? `You are ${you} • opponent connected` : 'Connecting…');
+}
+
+function showInitialLobby() {
+  showLobby(`
+    <h2>♟ Network Chess</h2>
+    <p>Play a friend over the internet, or locally on this device.</p>
+    <button id="hostBtn">Host a game (get invite link)</button>
+    <button id="localBtn">Play locally (pass &amp; play)</button>
+    <p class="hint">Hosting uses a free peer-to-peer connection — no account, no game data sent to any server.</p>
+  `);
+  document.getElementById('hostBtn').onclick = startHost;
+  document.getElementById('localBtn').onclick = () => { mode = 'local'; hideLobby(); newGame(); };
+}
+
+function startHost() {
+  mode = 'host';
+  myColor = 'w';
+  resignBtn.style.display = 'inline-block';
+  showLobby('<h2>Setting up…</h2><p><span class="spinner"></span>Contacting peer broker…</p>');
+  newGame();
+
+  peer = new Peer();
+  peer.on('open', (id) => {
+    const link = location.href.split('#')[0] + '#' + id;
+    showLobby(`
+      <h2>Invite your friend</h2>
+      <p>You are <b>White</b>. Send this link — the game starts when they open it.</p>
+      <input id="lk" readonly value="${link}">
+      <button id="copyBtn">Copy link</button>
+      <p id="waitMsg"><span class="spinner"></span>Waiting for opponent to join…</p>
+      <p class="hint">Keep this tab open. If it can't connect, your network may need a TURN server (rare on home/office Wi-Fi).</p>
+    `);
+    const lk = document.getElementById('lk');
+    document.getElementById('copyBtn').onclick = async () => {
+      try { await navigator.clipboard.writeText(link); document.getElementById('copyBtn').textContent = 'Copied!'; }
+      catch { lk.select(); document.execCommand('copy'); }
+    };
+    lk.onclick = () => lk.select();
+  });
+  peer.on('connection', (c) => {
+    if (conn && conn.open) { c.on('open', () => c.close()); return; } // refuse a second player
+    conn = c;
+    setupConn();
+  });
+  peer.on('error', (e) => peerError(e));
+}
+
+function startGuest(hostId) {
+  mode = 'guest';
+  resignBtn.style.display = 'inline-block';
+  showLobby('<h2>Joining game…</h2><p><span class="spinner"></span>Connecting to host…</p>');
+  newGame();
+
+  peer = new Peer();
+  peer.on('open', () => {
+    conn = peer.connect(hostId, { reliable: true });
+    setupConn();
+  });
+  peer.on('error', (e) => peerError(e));
+}
+
+function setupConn() {
+  conn.on('open', () => {
+    connected = true;
+    if (mode === 'host') {
+      myColor = 'w';
+      sendMsg({ t:'hello', yourColor:'b' });
+      newGame();
+    }
+    hideLobby();
+    updateBanner();
+    render();
+  });
+  conn.on('data', onData);
+  conn.on('close', () => {
+    connected = false;
+    customStatus = 'Opponent disconnected.';
+    setInfo('Connection closed.');
+    render();
+  });
+  conn.on('error', (e) => peerError(e));
+}
+
+function onData(d) {
+  switch (d.t) {
+    case 'hello':
+      myColor = d.yourColor;
+      connected = true;
+      hideLobby();
+      newGame();
+      updateBanner();
+      break;
+    case 'move':
+      applyRemoteMove(d);
+      break;
+    case 'undo-req':
+      if (confirm('Opponent requests a takeback. Allow it?')) {
+        sendMsg({ t:'undo-ok' }); networkUndo(); setInfo('Takeback applied.');
+      } else { sendMsg({ t:'undo-no' }); }
+      break;
+    case 'undo-ok': networkUndo(); setInfo('Takeback accepted.'); break;
+    case 'undo-no': setInfo('Takeback declined by opponent.'); break;
+    case 'resign':
+      customStatus = 'Opponent resigned — you win! 🏆';
+      render();
+      break;
+    case 'rematch-req':
+      if (confirm('Opponent offers a rematch (colors swap). Accept?')) {
+        sendMsg({ t:'rematch-ok' }); doRematch();
+      } else { sendMsg({ t:'rematch-no' }); }
+      break;
+    case 'rematch-ok': doRematch(); break;
+    case 'rematch-no': setInfo('Rematch declined by opponent.'); break;
+  }
+}
+
+function peerError(e) {
+  console.error('Peer error:', e);
+  const msg = (e && e.type === 'peer-unavailable')
+    ? 'Could not reach the host. The link may be stale, or they closed their tab.'
+    : 'Connection error: ' + (e && e.type ? e.type : 'unknown') + '.';
+  showLobby(`
+    <h2>Connection problem</h2>
+    <p>${msg}</p>
+    <button onclick="location.href=location.href.split('#')[0]">Back to start</button>
+  `);
+}
+
+/* ----- Boot ----- */
+mode = 'local';
+newGame();              // render a board behind the overlay
+const hash = location.hash.slice(1).replace(/^peer=/, '');
+if (hash) startGuest(hash);
+else showInitialLobby();
+</script>
+</body>
+</html>
